@@ -21,7 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.widget.Toast
 import java.net.URL
 
 private const val ALL = "الكل"
@@ -46,6 +48,18 @@ fun Home() {
     var unlocked by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     var pinFor by remember { mutableStateOf<String?>(null) }
+    var archive by remember { mutableStateOf<List<Channel>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(selected) {
+        val subject = ArchiveSource.genres[selected] ?: return@LaunchedEffect
+        archive = emptyList()
+        status = "جاري التحميل..."
+        status = try {
+            archive = withContext(Dispatchers.IO) { ArchiveSource.search(subject, selected) }
+            "تم تحميل ${archive.size} فيلم"
+        } catch (e: Exception) { "فشل التحميل: ${e.message}" }
+    }
 
     LaunchedEffect(sourceUrl) {
         if (sourceUrl.isBlank()) return@LaunchedEffect
@@ -57,8 +71,8 @@ fun Home() {
         } catch (e: Exception) { "فشل التحميل: ${e.message}" }
     }
 
-    val groups = remember(channels) { listOf(ALL) + channels.map { it.group }.distinct().sorted() }
-    val visible = channels.filter {
+    val groups = remember(channels) { listOf(ALL) + channels.map { it.group }.distinct().sorted() + ArchiveSource.genres.keys }
+    val visible = if (selected in ArchiveSource.genres) archive else channels.filter {
         (selected == ALL || it.group == selected) && (!isLocked(it.group) || unlocked)
     }
 
@@ -85,7 +99,17 @@ fun Home() {
         ) {
             items(visible) { ch ->
                 FocusCard(ch) {
-                    ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("url", ch.url))
+                    if (ch.url.startsWith("archive:")) {
+                        scope.launch {
+                            val u = try {
+                                withContext(Dispatchers.IO) { ArchiveSource.resolve(ch.url.removePrefix("archive:")) }
+                            } catch (e: Exception) { null }
+                            if (u == null) Toast.makeText(ctx, "تعذر تشغيل الفيلم", Toast.LENGTH_SHORT).show()
+                            else ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("url", u))
+                        }
+                    } else {
+                        ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("url", ch.url))
+                    }
                 }
             }
         }
